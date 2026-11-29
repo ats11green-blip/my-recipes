@@ -73,12 +73,72 @@
         </div>
         <p class="text-xs text-slate-700 leading-relaxed whitespace-pre-line">{{ storageErrorMessage }}</p>
         <div class="flex justify-end gap-2 text-xs">
-          <button @click="exportRecipesJson" class="px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold rounded-xl border border-emerald-200 transition">
+          <button @click="storageErrorMessage = ''; openExportModal()" class="px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold rounded-xl border border-emerald-200 transition">
             <i class="fa-solid fa-file-export mr-1"></i>今のデータを書き出す
           </button>
           <button @click="storageErrorMessage = ''" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl transition">
             閉じる
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Export (Backup) Modal -->
+    <div v-if="showExportModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <h3 class="font-bold text-slate-800 text-sm flex items-center gap-2">
+            <i class="fa-solid fa-file-export text-emerald-600"></i>
+            <span>レシピデータのバックアップ</span>
+          </h3>
+          <button @click="closeExportModal" class="text-slate-400 hover:text-slate-600 text-base">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <p class="text-slate-600">
+          レシピ <strong class="text-emerald-700">{{ exportInfo.count }}</strong> 件（約 {{ exportInfo.sizeLabel }}）を書き出します。
+        </p>
+
+        <div class="space-y-2">
+          <!-- ① Share sheet -->
+          <button 
+            v-if="exportInfo.shareType" 
+            @click="shareBackupFile" 
+            class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition shadow flex items-center justify-center gap-2">
+            <i class="fa-solid fa-arrow-up-from-bracket"></i>
+            <span>共有メニューから保存（"ファイル"に保存 など）</span>
+          </button>
+          <p v-if="exportInfo.shareType" class="text-[10px] text-slate-400 px-1">
+            iPhoneでは共有メニューの「"ファイル"に保存」を選ぶと、ファイルアプリ（iCloud Drive など）に保存できます。
+          </p>
+          <p v-else class="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+            この端末・ブラウザはファイルの共有に対応していません。下の「クリップボードにコピー」か「ダウンロード」をお使いください。
+          </p>
+
+          <!-- ② Clipboard -->
+          <button 
+            @click="copyBackupJson" 
+            :disabled="isCopyingBackup" 
+            class="w-full py-3 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 font-bold rounded-xl border border-slate-300 transition flex items-center justify-center gap-2">
+            <i :class="isCopyingBackup ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-copy'"></i>
+            <span>JSONをクリップボードにコピー</span>
+          </button>
+          <p class="text-[10px] text-slate-400 px-1">
+            コピーした内容は、メモアプリなどに貼り付けて保管できます。
+            <span v-if="exportInfo.isLarge">写真が多くデータが大きいため、貼り付け先によっては途中で切れることがあります。その場合は共有メニューからの保存をおすすめします。</span>
+          </p>
+
+          <!-- Plain download -->
+          <button 
+            @click="exportRecipesJson" 
+            class="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition flex items-center justify-center gap-2">
+            <i class="fa-solid fa-download"></i>
+            <span>ファイルとしてダウンロード</span>
+          </button>
+          <p v-if="exportInfo.isStandalone" class="text-[10px] text-slate-400 px-1">
+            ※ ホーム画面に追加したアプリでは、ダウンロードしたファイルが保存されないことがあります。
+          </p>
         </div>
       </div>
     </div>
@@ -193,7 +253,7 @@
           </button>
           
           <button 
-            @click="exportRecipesJson" 
+            @click="openExportModal" 
             title="レシピデータのバックアップ出力"
             class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs p-2 rounded-lg transition">
             <i class="fa-solid fa-file-export"></i>
@@ -2580,32 +2640,35 @@ Markdownブロックは除外して純粋なJSONのみを出力してくださ�
           savePlannerToStorage();
         };
 
-        const copyShoppingListToClipboard = () => {
-          if (shoppingList.value.length === 0) return;
-          const txt = "【買い物リスト】\n" + shoppingList.value.map(i => `・${i.name} (${i.amounts.join(' + ')})`).join('\n');
-          
+        // Copy text to the clipboard. Resolves true on success.
+        const copyTextToClipboard = (txt) => {
           const fallbackCopy = () => {
             const el = document.createElement('textarea');
             el.value = txt;
             el.setAttribute('readonly', '');
             el.style.position = 'fixed';
+            el.style.top = '0';
             el.style.opacity = '0';
             document.body.appendChild(el);
             el.select();
+            el.setSelectionRange(0, txt.length); // needed on iOS
             let ok = false;
             try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
             document.body.removeChild(el);
             return ok;
           };
-          const done = (ok) => showToast(ok
-            ? '買い物リストをクリップボードにコピーしました！'
-            : 'コピーできませんでした。お手数ですが手動で選択してコピーしてください。');
-
           if (navigator.clipboard && window.isSecureContext) {
-            navigator.clipboard.writeText(txt).then(() => done(true), () => done(fallbackCopy()));
-          } else {
-            done(fallbackCopy());
+            return navigator.clipboard.writeText(txt).then(() => true, () => fallbackCopy());
           }
+          return Promise.resolve(fallbackCopy());
+        };
+
+        const copyShoppingListToClipboard = () => {
+          if (shoppingList.value.length === 0) return;
+          const txt = "【買い物リスト】\n" + shoppingList.value.map(i => `・${i.name} (${i.amounts.join(' + ')})`).join('\n');
+          copyTextToClipboard(txt).then(ok => showToast(ok
+            ? '買い物リストをクリップボードにコピーしました！'
+            : 'コピーできませんでした。お手数ですが手動で選択してコピーしてください。'));
         };
 
         // AI Chat for Personal Saved Recipes
@@ -2760,14 +2823,103 @@ ${mentioned.length ? `\n【質問に出てきたレシピの詳細】\n${JSON.st
           }];
         };
 
-        // JSON Export
+        // ---- JSON Export (backup) ----
+        // Reads the recipes in memory only; saved data (localStorage) is not touched.
+        const showExportModal = ref(false);
+        const isCopyingBackup = ref(false);
+        const exportInfo = ref({ count: 0, sizeLabel: '', isLarge: false, shareType: '', isStandalone: false });
+        // Kept outside Vue reactivity: can be several MB
+        let exportJson = '';
+        let exportFileName = '';
+
+        const localDateStamp = () => {
+          const d = new Date();
+          const pad = (n) => String(n).padStart(2, '0');
+          return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+        };
+
+        const formatBytes = (n) => {
+          if (n < 1024) return `${n} B`;
+          if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+          return `${(n / 1024 / 1024).toFixed(1)} MB`;
+        };
+
+        const isStandaloneApp = () => {
+          try {
+            return window.navigator.standalone === true ||
+              (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+          } catch (e) { return false; }
+        };
+
+        // Which MIME type the share sheet accepts for our .json file ('' = sharing files not supported).
+        // Some browsers (e.g. Chrome on Android) reject application/json but accept text/plain.
+        const detectShareType = (json, fileName) => {
+          if (!navigator.share || !navigator.canShare) return '';
+          for (const type of ['application/json', 'text/plain']) {
+            try {
+              if (navigator.canShare({ files: [new File([json], fileName, { type })] })) return type;
+            } catch (e) { /* try next */ }
+          }
+          return '';
+        };
+
+        const openExportModal = () => {
+          exportJson = JSON.stringify(recipes.value, null, 2);
+          exportFileName = `my_recipe_vault_backup_${localDateStamp()}.json`;
+          const bytes = new Blob([exportJson]).size;
+          exportInfo.value = {
+            count: recipes.value.length,
+            sizeLabel: formatBytes(bytes),
+            isLarge: bytes > 1024 * 1024,
+            shareType: detectShareType(exportJson, exportFileName),
+            isStandalone: isStandaloneApp()
+          };
+          showExportModal.value = true;
+        };
+
+        const closeExportModal = () => {
+          showExportModal.value = false;
+          exportJson = '';
+        };
+
+        // ① Share sheet: must run directly from the tap (no await before navigator.share)
+        const shareBackupFile = () => {
+          const type = exportInfo.value.shareType;
+          if (!type || !exportJson) return;
+          const file = new File([exportJson], exportFileName, { type });
+          navigator.share({ files: [file] }).then(() => {
+            showToast('バックアップファイルを共有しました');
+            closeExportModal();
+          }).catch(err => {
+            if (err && err.name === 'AbortError') return; // user closed the share sheet
+            console.error('Share failed:', err);
+            storageErrorMessage.value = `共有メニューを開けませんでした。「JSONをクリップボードにコピー」をお試しください。\n(${err && err.message ? err.message : err})`;
+          });
+        };
+
+        // ② Clipboard
+        const copyBackupJson = () => {
+          if (!exportJson || isCopyingBackup.value) return;
+          isCopyingBackup.value = true;
+          copyTextToClipboard(exportJson).then(ok => {
+            isCopyingBackup.value = false;
+            if (ok) {
+              showToast(`レシピ${exportInfo.value.count}件のJSONをクリップボードにコピーしました！`);
+            } else {
+              storageErrorMessage.value = 'クリップボードにコピーできませんでした。共有メニューからの保存か、ダウンロードをお試しください。';
+            }
+          });
+        };
+
+        // Plain download (works on desktop / Safari tab; may not save in iOS home-screen apps)
         const exportRecipesJson = () => {
+          const json = exportJson || JSON.stringify(recipes.value, null, 2);
           downloadTextFile(
-            JSON.stringify(recipes.value, null, 2),
-            `my_recipe_vault_backup_${new Date().toISOString().slice(0,10)}.json`,
+            json,
+            exportFileName || `my_recipe_vault_backup_${localDateStamp()}.json`,
             'application/json;charset=utf-8'
           );
-          showToast('レシピデータをファイルに保存しました！');
+          showToast('レシピデータのダウンロードを開始しました');
         };
 
         return {
@@ -2841,6 +2993,13 @@ ${mentioned.length ? `\n【質問に出てきたレシピの詳細】\n${JSON.st
           sendQuickAiQuery,
           clearAiChat,
           exportRecipesJson,
+          showExportModal,
+          isCopyingBackup,
+          exportInfo,
+          openExportModal,
+          closeExportModal,
+          shareBackupFile,
+          copyBackupJson,
           storageErrorMessage,
           storageLocked,
           downloadCorruptData,
