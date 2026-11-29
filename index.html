@@ -43,7 +43,7 @@
     <!-- Toast Notification -->
     <div v-if="toastMessage" class="fixed top-5 right-5 z-50 bg-slate-800 text-white px-4 py-3 rounded-xl shadow-xl flex items-center space-x-3 transition-all duration-300 max-w-sm">
       <i class="fa-solid fa-circle-check text-emerald-400 text-lg shrink-0"></i>
-      <span class="text-xs font-medium leading-relaxed">{{ toastMessage }}</span>
+      <span class="text-xs font-medium leading-relaxed whitespace-pre-line">{{ toastMessage }}</span>
     </div>
 
     <!-- Error Detail Modal -->
@@ -1037,8 +1037,9 @@
 
               <div 
                 :class="msg.role === 'user' ? 'bg-emerald-600 text-white rounded-2xl rounded-tr-none' : 'bg-white text-slate-800 border border-slate-200 rounded-2xl rounded-tl-none shadow-sm'"
-                class="p-3.5 text-xs sm:text-sm max-w-[85%] leading-relaxed whitespace-pre-wrap">
-                {{ msg.text }}
+                class="p-3.5 text-xs sm:text-sm max-w-[85%] leading-relaxed">
+                <div class="whitespace-pre-wrap">{{ msg.text }}</div>
+                <div v-if="msg.model" class="mt-1.5 text-[10px] text-slate-400 text-right">{{ msg.model }} で回答</div>
               </div>
             </div>
 
@@ -1430,10 +1431,10 @@
         const aiErrorMessage = ref('');
 
         let toastTimer = null;
-        const showToast = (msg) => {
+        const showToast = (msg, durationMs = 3500) => {
           toastMessage.value = msg;
           if (toastTimer) clearTimeout(toastTimer);
-          toastTimer = setTimeout(() => { toastMessage.value = ''; toastTimer = null; }, 3500);
+          toastTimer = setTimeout(() => { toastMessage.value = ''; toastTimer = null; }, durationMs);
         };
 
         // Data: Personal Saved Recipes
@@ -1633,7 +1634,8 @@
         const getApiKey = () => readStorage(API_KEY_STORAGE_KEY).trim();
 
         // ---- Gemini request with timeout, retry and fallback ----
-        const GEMINI_TIMEOUT_MS = 90000;            // give up waiting after 90s
+        const GEMINI_TIMEOUT_MS = 60000;            // default wait per request (AI import)
+        const GEMINI_CHAT_TIMEOUT_MS = 40000;       // AI chat: switch to the lighter model sooner
         const GEMINI_RETRY_DELAYS_MS = [2000, 5000]; // waits before the 2nd and 3rd try
         // Lighter model tried once when the main model stays busy
         const GEMINI_FALLBACK_MODEL = 'gemini-flash-lite-latest';
@@ -1649,10 +1651,10 @@
         const makeAiError = (kind, message) => Object.assign(new Error(message), { aiKind: kind });
 
         // One HTTP request; rejects with aiKind 'timeout' or 'cancelled' when aborted
-        const fetchGeminiOnce = async (model, payload, apiKey, cancelSignal) => {
+        const fetchGeminiOnce = async (model, payload, apiKey, cancelSignal, timeoutMs = GEMINI_TIMEOUT_MS) => {
           const controller = new AbortController();
           let timedOut = false;
-          const timer = setTimeout(() => { timedOut = true; controller.abort(); }, GEMINI_TIMEOUT_MS);
+          const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
           const onCancel = () => controller.abort();
           if (cancelSignal) {
             if (cancelSignal.aborted) controller.abort();
@@ -1667,7 +1669,7 @@
               signal: controller.signal
             });
           } catch (err) {
-            if (timedOut) throw makeAiError('timeout', `AIから${GEMINI_TIMEOUT_MS / 1000}秒以内に応答がありませんでした。`);
+            if (timedOut) throw makeAiError('timeout', `AIから${Math.round(timeoutMs / 1000)}秒以内に応答がありませんでした。`);
             if (cancelSignal && cancelSignal.aborted) throw makeAiError('cancelled', '中止しました。');
             throw makeAiError('network', err && err.message ? err.message : String(err));
           } finally {
@@ -1676,14 +1678,16 @@
           }
         };
 
-        // Call generateContent. Retries busy/temporary errors, then tries the lighter model once.
+        // Call generateContent. Retries busy/temporary errors; if the model stays busy
+        // or does not answer in time, tries the lighter model once.
         // Resolves with { response, model } (response may be a non-OK one to report),
         // rejects with an aiKind error for timeout / cancel / network failure.
         // onStatus(text) reports progress such as "混雑のため再試行中".
-        const callGemini = async (payload, { signal, onStatus } = {}) => {
+        const callGemini = async (payload, { signal, onStatus, timeoutMs = GEMINI_TIMEOUT_MS } = {}) => {
           const apiKey = getApiKey();
           const mainModel = getModelName();
           let lastBusy = null;
+          let mainTimeout = null;
 
           for (let attempt = 0; attempt <= GEMINI_RETRY_DELAYS_MS.length; attempt++) {
             if (attempt > 0) {
@@ -1691,27 +1695,37 @@
               try { await sleep(GEMINI_RETRY_DELAYS_MS[attempt - 1], signal); }
               catch (e) { throw makeAiError('cancelled', '中止しました。'); }
             }
-            const res = await fetchGeminiOnce(mainModel, payload, apiKey, signal);
+            let res;
+            try {
+              res = await fetchGeminiOnce(mainModel, payload, apiKey, signal, timeoutMs);
+            } catch (e) {
+              // No answer in time: waiting again on the same model rarely helps, go to the fallback
+              if (e.aiKind === 'timeout') { mainTimeout = e; break; }
+              throw e;
+            }
             if (res.ok || !RETRYABLE_STATUS.has(res.status)) return { response: res, model: mainModel };
             lastBusy = res;
           }
 
           if (mainModel !== GEMINI_FALLBACK_MODEL) {
-            onStatus && onStatus(`混み合っているため、軽量モデル（${GEMINI_FALLBACK_MODEL}）で試しています…`);
+            onStatus && onStatus(mainTimeout
+              ? `応答が遅いため、軽量モデル（${GEMINI_FALLBACK_MODEL}）で試しています…`
+              : `混み合っているため、軽量モデル（${GEMINI_FALLBACK_MODEL}）で試しています…`);
             try {
-              const res = await fetchGeminiOnce(GEMINI_FALLBACK_MODEL, payload, apiKey, signal);
+              const res = await fetchGeminiOnce(GEMINI_FALLBACK_MODEL, payload, apiKey, signal, timeoutMs);
               if (res.ok) return { response: res, model: GEMINI_FALLBACK_MODEL };
             } catch (e) {
               if (e.aiKind === 'cancelled') throw e;
-              // otherwise fall through and report the original "busy" error
+              // otherwise fall through and report the original problem
             }
           }
-          return { response: lastBusy, model: mainModel };
+          if (lastBusy) return { response: lastBusy, model: mainModel };
+          throw mainTimeout;
         };
 
         // Message for errors thrown by callGemini
         const describeAiThrownError = (err) => {
-          if (err && err.aiKind === 'timeout') return `${err.message}\nAIが混み合っているか、通信が不安定な可能性があります。少し時間をおいてから、もう一度お試しください。`;
+          if (err && err.aiKind === 'timeout') return `${err.message}\n軽量モデルでも応答がありませんでした。AIが混み合っているか、通信が不安定な可能性があります。少し時間をおくか、「APIキー設定」→「一覧を取得」から別のモデルを選んでお試しください。`;
           if (err && err.aiKind === 'cancelled') return '中止しました。';
           return `通信エラーが発生しました。インターネット接続をご確認ください。\n(${err && err.message ? err.message : err})`;
         };
@@ -1740,9 +1754,14 @@
         };
 
         // Turn an error response into a readable message, with a hint when the model is the problem
-        const describeApiError = async (response) => {
+        // The raw error text from an error response (reads the body once)
+        const readApiErrorBase = async (response) => {
           const errData = await response.json().catch(() => ({}));
-          const base = errData.error?.message || `HTTP エラー ${response.status}: ${response.statusText}`;
+          return errData.error?.message || `HTTP エラー ${response.status}: ${response.statusText}`;
+        };
+
+        const describeApiError = async (response, base) => {
+          if (base === undefined) base = await readApiErrorBase(response);
           const status = response.status;
           const looksLikeModelProblem = status === 404 || /model/i.test(base) && /(not found|not supported|deprecated|no longer)/i.test(base);
           if (looksLikeModelProblem) {
@@ -2481,6 +2500,9 @@
           isParsingWithAi.value = true;
           aiErrorMessage.value = '';
           const promptText = aiImportInput.value.trim();
+          // A URL in the input (e.g. text shared from the クラシル app: "豚の生姜焼き https://...")
+          const urlMatch = promptText.match(/https?:\/\/[^\s"'<>（）「」]+/);
+          const recipeUrl = urlMatch ? urlMatch[0] : '';
 
           const systemPrompt = `
 あなたはレシピ情報の高度な構造化解析AIです。ユーザーが提供した写真/スクリーンショット画像（1枚または複数枚）、URL、料理名、またはレシピ文章から、正確なレシピ情報を抽出して構造化JSONを出力してください。
@@ -2504,12 +2526,19 @@
   "notes": "重要ポイントや隠し味メモ"
 }
 Markdownブロックは除外して純粋なJSONのみを出力してください。
-`;
+${recipeUrl ? `
+【URLが指定された場合の厳守事項】
+- 必ず指定URLのページを実際に読み込み、そのページに書かれている内容だけを使ってください。
+- 材料の分量・手順は、ページの記載どおりに書き写してください。自分の知識で補ったり、推測で作ったりしないでください。
+- ページを読み込めなかった、またはページにレシピが無かった場合は、推測せずに {"error": "PAGE_NOT_READ"} だけを出力してください。
+` : ''}`;
 
           try {
             const parts = [];
-            if (promptText) {
-              parts.push({ text: `以下のレシピ情報/URLを解析し、該当する正確なレシピを構造化してください:\n${promptText}` });
+            if (recipeUrl) {
+              parts.push({ text: `次のURLのレシピページを読み込んで、レシピを構造化してください。\nURL: ${recipeUrl}${promptText !== recipeUrl ? `\n\n（入力されたテキスト全体: ${promptText}）` : ''}` });
+            } else if (promptText) {
+              parts.push({ text: `以下のレシピ情報を解析し、正確なレシピを構造化してください:\n${promptText}` });
             } else {
               parts.push({ text: `添付された${aiImages.value.length}枚の写真/スクリーンショットから全体のレシピ情報を総合的に読み取り、正確に構造化してください。` });
             }
@@ -2525,10 +2554,16 @@ Markdownブロックは除外して純粋なJSONのみを出力してくださ�
 
             const payload = {
               contents: [{ role: 'user', parts }],
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              // Ask the API to return pure JSON (no Markdown, no extra text)
-              generationConfig: { responseMimeType: 'application/json' }
+              systemInstruction: { parts: [{ text: systemPrompt }] }
             };
+            if (recipeUrl) {
+              // Let Gemini fetch the page itself (browsers cannot read other sites directly).
+              // JSON mode cannot be combined with tools, so the prompt asks for JSON instead.
+              payload.tools = [{ url_context: {} }];
+            } else {
+              // Ask the API to return pure JSON (no Markdown, no extra text)
+              payload.generationConfig = { responseMimeType: 'application/json' };
+            }
 
             aiStatusText.value = '';
             let call;
@@ -2540,17 +2575,42 @@ Markdownブロックは除外して純粋なJSONのみを出力してくださ�
             const response = call.response;
 
             if (!response.ok) {
-              throw new Error(await describeApiError(response));
+              const base = await readApiErrorBase(response);
+              if (recipeUrl && response.status === 400 && /tool|url_context|urlcontext/i.test(base)) {
+                throw new Error(`▶ 使用中のAIモデル「${call.model}」は、URLのページを読み込む機能に対応していない可能性があります。「APIキー設定」→「一覧を取得」から別のモデルを選ぶか、レシピ画面のスクリーンショットで取り込んでください。\n\n${base}`);
+              }
+              throw new Error(await describeApiError(response, base));
             }
             const usedFallbackNote = call.model !== getModelName()
               ? `（混み合っていたため軽量モデル ${call.model} で解析）`
               : '';
 
             const result = await response.json();
+
+            // Did Gemini actually read the page? (url_context reports each URL's status)
+            let pageReadConfirmed = false;
+            if (recipeUrl) {
+              const meta = result?.candidates?.[0]?.urlContextMetadata || result?.candidates?.[0]?.url_context_metadata;
+              const list = meta ? (meta.urlMetadata || meta.url_metadata || []) : [];
+              const statuses = list.map(m => String(m.urlRetrievalStatus || m.url_retrieval_status || ''));
+              if (statuses.some(st => /SUCCESS/.test(st))) {
+                pageReadConfirmed = true;
+              } else if (statuses.length > 0) {
+                const why = statuses.some(st => /PAYWALL/.test(st)) ? '（会員限定のページのようです）'
+                  : statuses.some(st => /UNSAFE/.test(st)) ? '（安全でないページと判定されました）' : '';
+                throw new Error(`レシピのページを読み込めませんでした${why}。\nサイト側が読み込みを制限している可能性があります。お手数ですが、レシピ画面のスクリーンショットを撮って、画像から取り込んでください。`);
+              }
+            }
+
             const { text: textResp, reason } = extractResponseText(result);
             if (!textResp) throw new Error(reason);
 
             const parsed = parseAiRecipeJson(textResp);
+            if (parsed && parsed.error) {
+              throw new Error(recipeUrl
+                ? 'レシピのページを読み込めなかったため、取り込みを中止しました（推測でレシピを作らないようにしています）。\nお手数ですが、レシピ画面のスクリーンショットを撮って、画像から取り込んでください。'
+                : 'レシピ情報を読み取れませんでした。');
+            }
             if (!parsed) {
               throw new Error('AIの回答をレシピとして読み取れませんでした。もう一度試すか、画像やテキストを変えてお試しください。');
             }
@@ -2560,7 +2620,8 @@ Markdownブロックは除外して純粋なJSONのみを出力してくださ�
             }
 
             const currentEditingId = recipeForm.value.id;
-            const urlMatch = promptText.match(/https?:\/\/[^\s"'<>]+/);
+            let siteName = '';
+            try { siteName = recipeUrl ? new URL(recipeUrl).hostname.replace(/^www\./, '') : ''; } catch (e) { /* ignore */ }
 
             recipeForm.value = {
               id: currentEditingId,
@@ -2569,8 +2630,8 @@ Markdownブロックは除外して純粋なJSONのみを出力してくださ�
               cookingTime: rec.cookingTime || '約20分',
               servings: rec.servings || '2人分',
               rating: 5,
-              source: rec.source || (aiImages.value.length > 0 ? `写真/スクショ` : 'Web取り込み'),
-              url: urlMatch ? urlMatch[0] : '',
+              source: rec.source || siteName || (aiImages.value.length > 0 ? `写真/スクショ` : 'メモから取り込み'),
+              url: isSafeLinkUrl(recipeUrl) ? recipeUrl : '',
               imageUrl: aiImages.value.length > 0 ? aiImages.value[0].dataUrl : recipeForm.value.imageUrl,
               ingredients: rec.ingredients.length ? rec.ingredients : [{ name: '', amount: '' }],
               steps: rec.steps.length ? rec.steps : [''],
@@ -2579,7 +2640,10 @@ Markdownブロックは除外して純粋なJSONのみを出力してくださ�
             };
 
             addMode.value = 'manual';
-            showToast(`AIによる自動解析が完了しました！内容を確認・保存してください。${usedFallbackNote}`);
+            const urlNote = recipeUrl && !pageReadConfirmed
+              ? '\n※ページを読み込めたか確認できませんでした。元のレシピと見比べてから保存してください。'
+              : '';
+            showToast(`AIによる自動解析が完了しました！内容を確認・保存してください。${usedFallbackNote}${urlNote}`, urlNote ? 8000 : 3500);
 
           } catch (err) {
             console.error('AI parsing error:', err);
@@ -2897,7 +2961,7 @@ ${mentioned.length ? `\n【質問に出てきたレシピの詳細】\n${JSON.st
 
             let call;
             try {
-              call = await callGemini(payload, { signal, onStatus: (t) => { aiStatusText.value = t; } });
+              call = await callGemini(payload, { signal, timeoutMs: GEMINI_CHAT_TIMEOUT_MS, onStatus: (t) => { aiStatusText.value = t; } });
             } catch (e) {
               pushError(e.aiKind === 'cancelled' ? '⏹ 回答の作成を中止しました。' : `⚠️ ${describeAiThrownError(e)}`);
               return;
@@ -2912,7 +2976,7 @@ ${mentioned.length ? `\n【質問に出てきたレシピの詳細】\n${JSON.st
             const result = await response.json();
             const { text: reply, reason } = extractResponseText(result);
             if (reply) {
-              aiMessages.value.push({ role: 'model', text: reply });
+              aiMessages.value.push({ role: 'model', text: reply, model: call.model });
               if (call.model !== getModelName()) {
                 showToast(`混み合っていたため、軽量モデル（${call.model}）で回答しました`);
               }
