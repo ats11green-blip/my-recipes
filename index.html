@@ -660,7 +660,7 @@
             class="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-bold py-3 rounded-xl text-xs transition shadow-sm flex items-center justify-center space-x-2">
             <i v-if="isParsingWithAi" class="fa-solid fa-circle-notch fa-spin"></i>
             <i v-else class="fa-solid fa-wand-magic-sparkles"></i>
-            <span>{{ isParsingWithAi ? `AIが${aiImages.length > 0 ? aiImages.length + '枚の画像' : '情報'}から解読中...` : 'AIで自動解析して入力フォームにセット' }}</span>
+            <span>{{ isParsingWithAi ? (aiStatusText || `AIが${aiImages.length > 0 ? aiImages.length + '枚の画像' : '情報'}から解読中...`) : 'AIで自動解析して入力フォームにセット' }}</span>
           </button>
         </div>
 
@@ -1042,9 +1042,12 @@
               </div>
             </div>
 
-            <div v-if="isAiThinking" class="flex items-center space-x-2 text-slate-400 text-xs py-2">
+            <div v-if="isAiThinking" class="flex items-center gap-2 text-slate-400 text-xs py-2">
               <i class="fa-solid fa-circle-notch fa-spin"></i>
-              <span>マイレシピの情報を参照して回答を作成中...</span>
+              <span>{{ aiStatusText || 'マイレシピの情報を参照して回答を作成中...' }}</span>
+              <button @click="cancelAiChat" class="ml-1 px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-full transition">
+                中止
+              </button>
             </div>
           </div>
 
@@ -1595,6 +1598,9 @@
         ]);
         const aiInput = ref('');
         const isAiThinking = ref(false);
+        // Progress text shown while waiting (e.g. retrying because the AI is busy)
+        const aiStatusText = ref('');
+        let chatAbortController = null;
 
         // Gemini API Setup
         // "gemini-flash-latest" is Google's alias that always points to the newest Flash model,
@@ -1626,17 +1632,88 @@
 
         const getApiKey = () => readStorage(API_KEY_STORAGE_KEY).trim();
 
-        // Call Gemini generateContent. The key goes in a request header, not in the URL,
-        // so it does not end up in URLs that may be logged.
-        const callGemini = (payload, apiKey = getApiKey()) => {
-          return fetch(`${GEMINI_API_BASE}/models/${getModelName()}:generateContent`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': apiKey
-            },
-            body: JSON.stringify(payload)
-          });
+        // ---- Gemini request with timeout, retry and fallback ----
+        const GEMINI_TIMEOUT_MS = 90000;            // give up waiting after 90s
+        const GEMINI_RETRY_DELAYS_MS = [2000, 5000]; // waits before the 2nd and 3rd try
+        // Lighter model tried once when the main model stays busy
+        const GEMINI_FALLBACK_MODEL = 'gemini-flash-lite-latest';
+        // Overloaded / rate limited / temporary server errors: worth trying again
+        const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+
+        const sleep = (ms, signal) => new Promise((resolve, reject) => {
+          const t = setTimeout(resolve, ms);
+          if (signal) signal.addEventListener('abort', () => { clearTimeout(t); reject(signal.reason); }, { once: true });
+        });
+
+        // Error types the UI can tell apart
+        const makeAiError = (kind, message) => Object.assign(new Error(message), { aiKind: kind });
+
+        // One HTTP request; rejects with aiKind 'timeout' or 'cancelled' when aborted
+        const fetchGeminiOnce = async (model, payload, apiKey, cancelSignal) => {
+          const controller = new AbortController();
+          let timedOut = false;
+          const timer = setTimeout(() => { timedOut = true; controller.abort(); }, GEMINI_TIMEOUT_MS);
+          const onCancel = () => controller.abort();
+          if (cancelSignal) {
+            if (cancelSignal.aborted) controller.abort();
+            else cancelSignal.addEventListener('abort', onCancel, { once: true });
+          }
+          try {
+            // The key goes in a request header, not in the URL, so it does not end up in logged URLs
+            return await fetch(`${GEMINI_API_BASE}/models/${model}:generateContent`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+              body: JSON.stringify(payload),
+              signal: controller.signal
+            });
+          } catch (err) {
+            if (timedOut) throw makeAiError('timeout', `AIから${GEMINI_TIMEOUT_MS / 1000}秒以内に応答がありませんでした。`);
+            if (cancelSignal && cancelSignal.aborted) throw makeAiError('cancelled', '中止しました。');
+            throw makeAiError('network', err && err.message ? err.message : String(err));
+          } finally {
+            clearTimeout(timer);
+            if (cancelSignal) cancelSignal.removeEventListener('abort', onCancel);
+          }
+        };
+
+        // Call generateContent. Retries busy/temporary errors, then tries the lighter model once.
+        // Resolves with { response, model } (response may be a non-OK one to report),
+        // rejects with an aiKind error for timeout / cancel / network failure.
+        // onStatus(text) reports progress such as "混雑のため再試行中".
+        const callGemini = async (payload, { signal, onStatus } = {}) => {
+          const apiKey = getApiKey();
+          const mainModel = getModelName();
+          let lastBusy = null;
+
+          for (let attempt = 0; attempt <= GEMINI_RETRY_DELAYS_MS.length; attempt++) {
+            if (attempt > 0) {
+              onStatus && onStatus(`AIが混み合っているため再試行しています…（${attempt}/${GEMINI_RETRY_DELAYS_MS.length}）`);
+              try { await sleep(GEMINI_RETRY_DELAYS_MS[attempt - 1], signal); }
+              catch (e) { throw makeAiError('cancelled', '中止しました。'); }
+            }
+            const res = await fetchGeminiOnce(mainModel, payload, apiKey, signal);
+            if (res.ok || !RETRYABLE_STATUS.has(res.status)) return { response: res, model: mainModel };
+            lastBusy = res;
+          }
+
+          if (mainModel !== GEMINI_FALLBACK_MODEL) {
+            onStatus && onStatus(`混み合っているため、軽量モデル（${GEMINI_FALLBACK_MODEL}）で試しています…`);
+            try {
+              const res = await fetchGeminiOnce(GEMINI_FALLBACK_MODEL, payload, apiKey, signal);
+              if (res.ok) return { response: res, model: GEMINI_FALLBACK_MODEL };
+            } catch (e) {
+              if (e.aiKind === 'cancelled') throw e;
+              // otherwise fall through and report the original "busy" error
+            }
+          }
+          return { response: lastBusy, model: mainModel };
+        };
+
+        // Message for errors thrown by callGemini
+        const describeAiThrownError = (err) => {
+          if (err && err.aiKind === 'timeout') return `${err.message}\nAIが混み合っているか、通信が不安定な可能性があります。少し時間をおいてから、もう一度お試しください。`;
+          if (err && err.aiKind === 'cancelled') return '中止しました。';
+          return `通信エラーが発生しました。インターネット接続をご確認ください。\n(${err && err.message ? err.message : err})`;
         };
 
         // Extract the answer text from a generateContent result.
@@ -1666,10 +1743,24 @@
         const describeApiError = async (response) => {
           const errData = await response.json().catch(() => ({}));
           const base = errData.error?.message || `HTTP エラー ${response.status}: ${response.statusText}`;
-          const looksLikeModelProblem = response.status === 404 || /model/i.test(base) && /(not found|not supported|deprecated|no longer)/i.test(base);
-          return looksLikeModelProblem
-            ? `${base}\n\n▶ 使用中のAIモデル「${getModelName()}」が使えなくなっている可能性があります。ヘッダーの「APIキー設定」→「一覧を取得」から別のモデルを選んで保存してください。`
-            : base;
+          const status = response.status;
+          const looksLikeModelProblem = status === 404 || /model/i.test(base) && /(not found|not supported|deprecated|no longer)/i.test(base);
+          if (looksLikeModelProblem) {
+            return `${base}\n\n▶ 使用中のAIモデル「${getModelName()}」が使えなくなっている可能性があります。ヘッダーの「APIキー設定」→「一覧を取得」から別のモデルを選んで保存してください。`;
+          }
+          if (status === 503 || /high demand|overloaded|unavailable/i.test(base)) {
+            return `▶ GoogleのAIサーバーが混み合っています（一時的なものです）。自動で再試行しましたが、つながりませんでした。数分おいてから、もう一度お試しください。\n\n${base}`;
+          }
+          if (status === 429) {
+            return `▶ AIの利用回数の上限に達しました。無料枠には「1分あたり」「1日あたり」の回数制限があります。少し時間をおいてから、もう一度お試しください。\n\n${base}`;
+          }
+          if (status === 400 && /api key/i.test(base) || status === 401 || status === 403) {
+            return `▶ APIキーが正しくないか、使えない状態です。ヘッダーの「APIキー設定」でキーを確認してください。\n\n${base}`;
+          }
+          if (status >= 500) {
+            return `▶ GoogleのAIサーバーで一時的なエラーが起きています。少し時間をおいてから、もう一度お試しください。\n\n${base}`;
+          }
+          return base;
         };
 
         const fetchAvailableModels = async () => {
@@ -2439,11 +2530,21 @@ Markdownブロックは除外して純粋なJSONのみを出力してくださ�
               generationConfig: { responseMimeType: 'application/json' }
             };
 
-            const response = await callGemini(payload);
+            aiStatusText.value = '';
+            let call;
+            try {
+              call = await callGemini(payload, { onStatus: (t) => { aiStatusText.value = t; } });
+            } catch (e) {
+              throw new Error(describeAiThrownError(e));
+            }
+            const response = call.response;
 
             if (!response.ok) {
               throw new Error(await describeApiError(response));
             }
+            const usedFallbackNote = call.model !== getModelName()
+              ? `（混み合っていたため軽量モデル ${call.model} で解析）`
+              : '';
 
             const result = await response.json();
             const { text: textResp, reason } = extractResponseText(result);
@@ -2478,13 +2579,14 @@ Markdownブロックは除外して純粋なJSONのみを出力してくださ�
             };
 
             addMode.value = 'manual';
-            showToast('AIによる自動解析が完了しました！内容を確認・保存してください。');
+            showToast(`AIによる自動解析が完了しました！内容を確認・保存してください。${usedFallbackNote}`);
 
           } catch (err) {
             console.error('AI parsing error:', err);
             aiErrorMessage.value = err.message || 'データ解析に失敗しました。';
           } finally {
             isParsingWithAi.value = false;
+            aiStatusText.value = '';
           }
         };
 
@@ -2777,18 +2879,30 @@ ${mentioned.length ? `\n【質問に出てきたレシピの詳細】\n${JSON.st
           const pushError = (text) => aiMessages.value.push({ role: 'model', text, isError: true });
           aiInput.value = '';
           isAiThinking.value = true;
+          aiStatusText.value = '';
+          chatAbortController = new AbortController();
+          const signal = chatAbortController.signal;
 
-          // Look at recent questions too, so follow-ups like "それを4人分に" keep the details
-          const recentQuestions = aiMessages.value.filter(m => m.role === 'user').slice(-3).map(m => m.text).join('\n');
-          const systemPrompt = buildChatSystemPrompt(recentQuestions);
-
+          // Everything after isAiThinking=true is inside try/finally so the
+          // "回答を作成中" indicator can never get stuck.
           try {
+            // Look at recent questions too, so follow-ups like "それを4人分に" keep the details
+            const recentQuestions = aiMessages.value.filter(m => m.role === 'user').slice(-3).map(m => m.text).join('\n');
+            const systemPrompt = buildChatSystemPrompt(recentQuestions);
+
             const payload = {
               contents: buildChatContents(aiMessages.value.slice(-CHAT_HISTORY_LIMIT)),
               systemInstruction: { parts: [{ text: systemPrompt }] }
             };
 
-            const response = await callGemini(payload);
+            let call;
+            try {
+              call = await callGemini(payload, { signal, onStatus: (t) => { aiStatusText.value = t; } });
+            } catch (e) {
+              pushError(e.aiKind === 'cancelled' ? '⏹ 回答の作成を中止しました。' : `⚠️ ${describeAiThrownError(e)}`);
+              return;
+            }
+            const response = call.response;
 
             if (!response.ok) {
               pushError(`⚠️ エラーが発生しました。\n${await describeApiError(response)}`);
@@ -2799,16 +2913,25 @@ ${mentioned.length ? `\n【質問に出てきたレシピの詳細】\n${JSON.st
             const { text: reply, reason } = extractResponseText(result);
             if (reply) {
               aiMessages.value.push({ role: 'model', text: reply });
+              if (call.model !== getModelName()) {
+                showToast(`混み合っていたため、軽量モデル（${call.model}）で回答しました`);
+              }
             } else {
               pushError(`⚠️ ${reason}\n質問の言い方を変えて、もう一度お試しください。`);
             }
 
           } catch (err) {
             console.error('AI chat error:', err);
-            pushError('⚠️ 通信エラーが発生しました。インターネット接続をご確認ください。');
+            pushError(`⚠️ 回答の作成中にエラーが発生しました。\n(${err && err.message ? err.message : err})`);
           } finally {
             isAiThinking.value = false;
+            aiStatusText.value = '';
+            chatAbortController = null;
           }
+        };
+
+        const cancelAiChat = () => {
+          if (chatAbortController) chatAbortController.abort();
         };
 
         const sendQuickAiQuery = (txt) => {
@@ -3018,6 +3141,8 @@ ${mentioned.length ? `\n【質問に出てきたレシピの詳細】\n${JSON.st
           closeApiKeyModal,
           deleteApiKey,
           safeLinkUrl,
+          aiStatusText,
+          cancelAiChat,
           aiShareNotes,
           saveAiShareNotes
         };
