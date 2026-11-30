@@ -444,16 +444,19 @@
                 </div>
               </div>
 
-              <a 
-                v-if="safeLinkUrl(recipe.url)" 
-                :href="safeLinkUrl(recipe.url)" 
-                @click.stop 
-                target="_blank" 
-                rel="noopener noreferrer" 
-                class="flex items-center gap-1 text-[10px] text-emerald-700 hover:underline font-bold min-w-0">
-                <i class="fa-solid fa-link text-[9px] shrink-0"></i>
-                <span class="truncate">{{ linkLabel(recipe.url) }}</span>
-              </a>
+              <div v-if="getRecipeLinks(recipe).length" class="flex flex-wrap gap-1">
+                <a 
+                  v-for="(link, lIdx) in getRecipeLinks(recipe)" 
+                  :key="lIdx" 
+                  :href="link" 
+                  @click.stop 
+                  target="_blank" 
+                  rel="noopener noreferrer" 
+                  class="inline-flex items-center gap-0.5 max-w-full text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1 py-px font-bold hover:underline">
+                  <i :class="linkIcon(link)" class="text-[9px] shrink-0"></i>
+                  <span class="truncate">{{ linkLabel(link) }}</span>
+                </a>
+              </div>
             </div>
 
             <!-- Card Actions Footer (icons) -->
@@ -636,39 +639,6 @@
             </span>
           </h3>
 
-          <!-- Form Image Preview & Uploader -->
-          <div class="space-y-1.5">
-            <label class="block font-bold text-slate-700">レシピ写真（カバー画像）</label>
-            <div class="flex items-center space-x-4">
-              <div v-if="recipeForm.imageUrl" class="w-24 h-24 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0 relative group">
-                <img :src="recipeForm.imageUrl" class="w-full h-full object-cover">
-                <button 
-                  type="button" 
-                  @click="recipeForm.imageUrl = ''" 
-                  class="absolute top-1 right-1 bg-slate-900/70 text-white rounded-full w-5 h-5 flex items-center justify-center text-[10px] hover:bg-red-600 transition">
-                  <i class="fa-solid fa-xmark"></i>
-                </button>
-              </div>
-
-              <div class="flex-1">
-                <button 
-                  type="button" 
-                  @click="$refs.formImageInput.click()" 
-                  class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 py-2 rounded-xl transition inline-flex items-center space-x-1 text-xs">
-                  <i class="fa-solid fa-image"></i>
-                  <span>{{ recipeForm.imageUrl ? '写真を変更する' : '写真をアップロード' }}</span>
-                </button>
-                <input 
-                  ref="formImageInput" 
-                  type="file" 
-                  accept="image/*" 
-                  class="hidden" 
-                  @change="handleFormImageSelect">
-                <p class="text-[10px] text-slate-400 mt-1">※写真を選択するとレシピカードに表示されます</p>
-              </div>
-            </div>
-          </div>
-
           <!-- Title -->
           <div>
             <label class="block font-bold text-slate-700 mb-1">レシピタイトル *</label>
@@ -805,25 +775,45 @@
             </div>
           </div>
 
-          <!-- Personal Memo & Tags & Link -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="block font-bold text-slate-700 mb-1">タグ (カンマ区切り)</label>
-              <input 
-                v-model="recipeForm.tagsStr" 
-                type="text" 
-                placeholder="時短, お弁当, 子供に好評" 
-                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+          <!-- Tags -->
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">タグ (カンマ区切り)</label>
+            <input 
+              v-model="recipeForm.tagsStr" 
+              type="text" 
+              placeholder="時短, お弁当, 子供に好評" 
+              class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+          </div>
+
+          <!-- Links (any number): recipe sites, Google Drive, etc. -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="font-bold text-slate-700">リンク <span class="font-normal text-slate-400">（元のレシピ・Google Driveの本など）</span></label>
+              <button 
+                type="button" 
+                @click="addLinkRow" 
+                class="text-emerald-700 hover:text-emerald-800 font-bold text-xs flex items-center gap-1 shrink-0">
+                <i class="fa-solid fa-plus"></i> リンクを追加
+              </button>
             </div>
-            <div>
-              <label class="block font-bold text-slate-700 mb-1">元URL / 出典 (任意)</label>
-              <input 
-                v-model="recipeForm.url" 
-                type="url" 
-                pattern="https?://.+" 
-                title="http:// または https:// で始まるURLを入力してください" 
-                placeholder="https://..." 
-                class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+            <div class="space-y-2">
+              <div v-for="(link, idx) in recipeForm.links" :key="idx" class="flex items-center gap-2">
+                <span class="w-20 shrink-0 text-[10px] font-bold text-slate-500 truncate">{{ link.trim() ? linkLabel(link) : 'リンク' + (idx + 1) }}</span>
+                <input 
+                  v-model="recipeForm.links[idx]" 
+                  type="url" 
+                  inputmode="url" 
+                  pattern="https?://.+" 
+                  title="http:// または https:// で始まるURLを入力してください" 
+                  placeholder="https://..." 
+                  class="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                <button 
+                  type="button" 
+                  @click="removeLinkRow(idx)" 
+                  class="text-slate-400 hover:text-red-600 p-2">
+                  <i class="fa-solid fa-xmark"></i>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1059,26 +1049,11 @@
     <div v-if="detailRecipe" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
       <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
         
-        <!-- Header Banner Image -->
-        <div v-if="detailRecipe.imageUrl" class="relative h-48 sm:h-56 w-full bg-slate-900 shrink-0">
-          <img :src="detailRecipe.imageUrl" :alt="detailRecipe.title" class="w-full h-full object-cover">
-          <div class="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent"></div>
-          <button @click="detailRecipe = null" class="absolute top-4 right-4 bg-slate-900/60 text-white hover:bg-slate-900 rounded-full w-8 h-8 flex items-center justify-center text-sm transition backdrop-blur-sm">
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-          <div class="absolute bottom-3 left-6 right-6">
-            <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500 text-white shadow-sm inline-block mb-1">
-              {{ detailRecipe.category || '未分類' }}
-            </span>
-            <h2 class="font-bold text-white text-xl leading-snug drop-shadow-sm">{{ detailRecipe.title }}</h2>
-          </div>
-        </div>
-
         <!-- Scrollable Modal Content -->
         <div class="p-6 space-y-5 overflow-y-auto custom-scrollbar flex-1">
           
-          <!-- Standard Modal Header (if no banner image) -->
-          <div v-if="!detailRecipe.imageUrl" class="flex justify-between items-start border-b border-slate-100 pb-3">
+          <!-- Modal Header -->
+          <div class="flex justify-between items-start border-b border-slate-100 pb-3">
             <div>
               <span class="text-xs px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
                 {{ detailRecipe.category || '未分類' }}
@@ -1088,6 +1063,21 @@
             <button @click="detailRecipe = null" class="text-slate-400 hover:text-slate-600 text-xl p-1">
               <i class="fa-solid fa-xmark"></i>
             </button>
+          </div>
+
+          <!-- Links -->
+          <div v-if="getRecipeLinks(detailRecipe).length" class="flex flex-wrap gap-1.5 text-xs">
+            <a 
+              v-for="(link, lIdx) in getRecipeLinks(detailRecipe)" 
+              :key="lIdx" 
+              :href="link" 
+              target="_blank" 
+              rel="noopener noreferrer" 
+              class="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 font-bold hover:underline">
+              <i :class="linkIcon(link)" class="text-[11px]"></i>
+              <span>{{ linkLabel(link) }}</span>
+              <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
+            </a>
           </div>
 
           <!-- Ingredients List -->
@@ -1175,18 +1165,7 @@
         </div>
 
         <!-- Footer Actions -->
-        <div class="p-4 bg-slate-50 border-t border-slate-100 flex justify-between items-center text-xs">
-          <a 
-            v-if="safeLinkUrl(detailRecipe.url)" 
-            :href="safeLinkUrl(detailRecipe.url)" 
-            target="_blank" 
-            rel="noopener noreferrer"
-            class="text-emerald-700 hover:underline font-bold flex items-center gap-1">
-            <span>元Webサイトを開く</span>
-            <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
-          </a>
-          <span v-else class="text-slate-400">オリジナル登録</span>
-
+        <div class="p-4 bg-slate-50 border-t border-slate-100 flex justify-end items-center text-xs">
           <div class="flex space-x-2">
             <button 
               @click="confirmDeleteRecipe(detailRecipe)" 
@@ -1499,11 +1478,34 @@
           return scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
         };
 
-        // Short label for a recipe link (site name)
-        const linkLabel = (u) => {
-          try { const url = new URL(u); return url.hostname.replace(/^www\./, '') + (url.pathname.length > 1 ? url.pathname : ''); }
-          catch (e) { return u; }
+        // ---- Links: any number of http(s) URLs per recipe ----
+        const KNOWN_SITES = [
+          { re: /(^|\.)drive\.google\.com$|(^|\.)docs\.google\.com$/, label: 'Google Drive', icon: 'fa-brands fa-google-drive' },
+          { re: /(^|\.)kurashiru\.com$/, label: 'クラシル', icon: 'fa-solid fa-utensils' },
+          { re: /(^|\.)cookpad\.com$/, label: 'クックパッド', icon: 'fa-solid fa-utensils' },
+          { re: /(^|\.)delishkitchen\.tv$/, label: 'デリッシュキッチン', icon: 'fa-solid fa-utensils' },
+          { re: /(^|\.)oceans-nadia\.com$/, label: 'Nadia', icon: 'fa-solid fa-utensils' },
+          { re: /(^|\.)macaro-ni\.jp$/, label: 'macaroni', icon: 'fa-solid fa-utensils' },
+          { re: /(^|\.)youtube\.com$|(^|\.)youtu\.be$/, label: 'YouTube', icon: 'fa-brands fa-youtube' },
+          { re: /(^|\.)instagram\.com$/, label: 'Instagram', icon: 'fa-brands fa-instagram' }
+        ];
+        const findSite = (u) => {
+          try { const host = new URL(u).hostname; return { host, site: KNOWN_SITES.find(k => k.re.test(host)) }; }
+          catch (e) { return { host: '', site: null }; }
         };
+        // Display name: known service name, else the host name
+        const linkLabel = (u) => {
+          const { host, site } = findSite(u);
+          return site ? site.label : (host ? host.replace(/^www\./, '') : u);
+        };
+        const linkIcon = (u) => (findSite(u).site || {}).icon || 'fa-solid fa-link';
+        // Clean list of safe links for a recipe (also reads the old single "url" field)
+        const normalizeLinks = (links, legacyUrl) => {
+          const list = Array.isArray(links) ? links : [];
+          const all = [...list, legacyUrl].map(u => (typeof u === 'string' ? u.trim() : '')).filter(u => /^https?:\/\//i.test(u));
+          return Array.from(new Set(all));
+        };
+        const getRecipeLinks = (recipe) => (recipe ? normalizeLinks(recipe.links, recipe.url) : []);
 
         // Recipe Form State
         const recipeForm = ref({
@@ -1514,8 +1516,7 @@
           servings: '2人分',
           ratings: emptyRatings(),
           source: '',
-          url: '',
-          imageUrl: '',
+          links: [''],
           ingredients: [{ name: '', amount: '' }],
           steps: [''],
           tagsStr: '',
@@ -1597,15 +1598,6 @@
 
         const clearAllAiImages = () => {
           aiImages.value = [];
-        };
-
-        const handleFormImageSelect = (e) => {
-          const file = e.target.files && e.target.files[0];
-          if (file) {
-            processImageFile(file, (dataUrl) => {
-              recipeForm.value.imageUrl = dataUrl;
-            });
-          }
         };
 
         // Detail View
@@ -1871,7 +1863,8 @@
             if (Array.isArray(parsed)) {
               recipes.value = parsed.map(r => stripFormOnlyFields({
                 ...r,
-                id: (r && r.id) ? String(r.id) : generateUniqueId()
+                id: (r && r.id) ? String(r.id) : generateUniqueId(),
+                links: normalizeLinks(r && r.links, r && r.url)
               }));
               saveRecipesToStorage();
             } else {
@@ -2015,7 +2008,6 @@
           const s = typeof u === 'string' ? u.trim() : '';
           return isSafeLinkUrl(s) ? s : '';
         };
-        const isSafeImageUrl = (u) => /^data:image\/[a-z0-9.+-]+;base64,/i.test(u) || /^https?:\/\//i.test(u);
 
         // Build a clean recipe from untrusted data; returns null if unusable
         const sanitizeImportedRecipe = (r) => {
@@ -2034,8 +2026,7 @@
           const tags = Array.isArray(r.tags) ? r.tags.map(t => toStr(t).trim()).filter(Boolean) : [];
           const rating = Math.round(Number(r.rating));
           const ratings = normalizeRatings(r.ratings);
-          const url = toStr(r.url).trim();
-          const imageUrl = toStr(r.imageUrl).trim();
+          const links = normalizeLinks(r.links, toStr(r.url));
 
           const recipe = {
             id: toStr(r.id).trim(),
@@ -2046,8 +2037,7 @@
             rating: rating >= 1 && rating <= 5 ? rating : 0,
             ratings,
             source: toStr(r.source).trim(),
-            url: isSafeLinkUrl(url) ? url : '',
-            imageUrl: isSafeImageUrl(imageUrl) ? imageUrl : '',
+            links,
             ingredients,
             steps,
             tags,
@@ -2310,6 +2300,13 @@
         const removeStepRow = (idx) => {
           recipeForm.value.steps.splice(idx, 1);
         };
+        const addLinkRow = () => {
+          recipeForm.value.links.push('');
+        };
+        const removeLinkRow = (idx) => {
+          recipeForm.value.links.splice(idx, 1);
+          if (recipeForm.value.links.length === 0) recipeForm.value.links.push('');
+        };
         const addNoteRow = () => {
           recipeForm.value.notes.push('');
         };
@@ -2318,8 +2315,9 @@
         };
 
         // tagsStr only exists for the form's text box; recipes store tags[]
+        // Also drops retired fields: the single "url" (now links[]) and cover photos (no longer kept)
         const stripFormOnlyFields = (obj) => {
-          const { tagsStr, ...rest } = obj;
+          const { tagsStr, url, imageUrl, ...rest } = obj;
           return rest;
         };
 
@@ -2328,12 +2326,13 @@
           if (!recipeForm.value.title.trim()) return;
 
           // Only http(s) links are allowed (blocks "javascript:" etc. that could run code when clicked)
-          const rawUrl = (recipeForm.value.url || '').trim();
-          if (rawUrl && !isSafeLinkUrl(rawUrl)) {
-            storageErrorMessage.value = '元URLは「http://」または「https://」で始まるものだけ登録できます。\nURL欄を修正してから、もう一度保存してください。';
+          const rawLinks = (recipeForm.value.links || []).map(u => (u || '').trim()).filter(Boolean);
+          const badLink = rawLinks.find(u => !isSafeLinkUrl(u));
+          if (badLink) {
+            storageErrorMessage.value = `リンクは「http://」または「https://」で始まるものだけ登録できます。\n修正してから、もう一度保存してください。\n(${badLink})`;
             return;
           }
-          recipeForm.value.url = rawUrl;
+          const cleanLinks = Array.from(new Set(rawLinks));
 
           const tags = recipeForm.value.tagsStr 
             ? recipeForm.value.tagsStr.split(/[,、]/).map(s => s.trim()).filter(Boolean)
@@ -2356,6 +2355,7 @@
                   ...recipeForm.value,
                   id: targetId,
                   tags,
+                  links: cleanLinks,
                   ingredients: cleanIngredients,
                   steps: cleanSteps,
                   notes: cleanNotes,
@@ -2367,6 +2367,7 @@
                   id: targetId,
                   ...recipeForm.value,
                   tags,
+                  links: cleanLinks,
                   ingredients: cleanIngredients,
                   steps: cleanSteps,
                   notes: cleanNotes,
@@ -2381,6 +2382,7 @@
                 ...recipeForm.value,
                 id: newId,
                 tags,
+                links: cleanLinks,
                 ingredients: cleanIngredients,
                 steps: cleanSteps,
                 notes: cleanNotes,
@@ -2408,8 +2410,7 @@
             servings: '2人分',
             ratings: emptyRatings(),
             source: '',
-            url: '',
-            imageUrl: '',
+            links: [''],
             ingredients: [{ name: '', amount: '' }],
             steps: [''],
             tagsStr: '',
@@ -2454,8 +2455,7 @@
             servings: recipe.servings || '',
             ratings: normalizeRatings(recipe.ratings),
             source: recipe.source || '',
-            url: recipe.url || '',
-            imageUrl: recipe.imageUrl || '',
+            links: getRecipeLinks(recipe).length ? getRecipeLinks(recipe) : [''],
             ingredients: recipe.ingredients && recipe.ingredients.length ? JSON.parse(JSON.stringify(recipe.ingredients)) : [{ name: '', amount: '' }],
             steps: recipe.steps && recipe.steps.length ? [...recipe.steps] : [''],
             tagsStr: recipe.tags ? recipe.tags.join(', ') : '',
@@ -2718,8 +2718,10 @@ ${recipeUrl ? `
               servings: rec.servings || '2人分',
               ratings: normalizeRatings(recipeForm.value.ratings),
               source: rec.source || siteName || (aiImages.value.length > 0 ? `写真/スクショ` : 'メモから取り込み'),
-              url: isSafeLinkUrl(recipeUrl) ? recipeUrl : '',
-              imageUrl: aiImages.value.length > 0 ? aiImages.value[0].dataUrl : recipeForm.value.imageUrl,
+              links: (() => {
+                const merged = normalizeLinks([isSafeLinkUrl(recipeUrl) ? recipeUrl : '', ...(recipeForm.value.links || [])]);
+                return merged.length ? merged : [''];
+              })(),
               ingredients: rec.ingredients.length ? rec.ingredients : [{ name: '', amount: '' }],
               steps: rec.steps.length ? rec.steps : [''],
               tagsStr: rec.tags.length ? rec.tags.join(', ') : '取り込み',
@@ -3255,7 +3257,6 @@ ${mentioned.length ? `\n【質問に出てきたレシピの詳細】\n${JSON.st
           handleImageSelect,
           removeAiImage,
           clearAllAiImages,
-          handleFormImageSelect,
           isParsingWithAi,
           executeAiImport,
           showApiKeyModal,
@@ -3324,6 +3325,10 @@ ${mentioned.length ? `\n【質問に出てきたレシピの詳細】\n${JSON.st
           deleteApiKey,
           safeLinkUrl,
           linkLabel,
+          linkIcon,
+          getRecipeLinks,
+          addLinkRow,
+          removeLinkRow,
           RATING_PEOPLE,
           RATING_OPTIONS,
           getRating,
