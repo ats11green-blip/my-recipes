@@ -790,8 +790,9 @@
                   {{ idx + 1 }}
                 </span>
                 <textarea 
-                  v-model="recipeForm.steps[idx]" 
-                  rows="2" 
+                  v-model="recipeForm.steps[idx]"
+                  v-autosize
+                  rows="1"
                   placeholder="手順を入力..." 
                   class="flex-1 bg-slate-50 border border-slate-200 rounded-xl p-2">
                 </textarea>
