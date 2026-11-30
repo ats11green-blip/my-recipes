@@ -339,7 +339,7 @@
                 v-model="sortBy" 
                 class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
                 <option value="newest">新しい順</option>
-                <option value="rating">評価（★）が高い順</option>
+                <option value="rating">評価が高い順</option>
                 <option value="time">調理時間が短い順</option>
                 <option value="title">五十音順</option>
               </select>
@@ -411,87 +411,47 @@
             :key="recipe.id" 
             class="bg-white rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-md transition duration-200 flex flex-col overflow-hidden group">
             
-            <!-- Recipe Image Thumbnail -->
-            <div v-if="recipe.imageUrl" class="relative h-44 w-full bg-slate-100 overflow-hidden cursor-pointer" @click="openDetailModal(recipe)">
-              <img :src="recipe.imageUrl" :alt="recipe.title" class="w-full h-full object-cover group-hover:scale-105 transition duration-300">
-              <div class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"></div>
-              <span class="absolute bottom-2 left-3 text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-600 text-white shadow-sm">
+            <!-- Card Main Content: レシピ名・分類・主な材料・評価・URL -->
+            <div class="p-5 flex-1 space-y-3">
+              <span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
                 {{ recipe.category || '未分類' }}
               </span>
-            </div>
 
-            <!-- Card Main Content -->
-            <div class="p-5 flex-1 space-y-3">
-              
-              <!-- Category / Source & Rating -->
-              <div class="flex items-center justify-between gap-2">
-                <span v-if="!recipe.imageUrl" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                  {{ recipe.category || '未分類' }}
-                </span>
-                <div v-else class="text-[11px] text-slate-400 truncate max-w-[150px]">
-                  元: {{ recipe.source || 'マイレシピ' }}
-                </div>
-
-                <div class="flex items-center space-x-1 text-amber-400 text-xs">
-                  <i 
-                    v-for="star in 5" 
-                    :key="star" 
-                    :class="star <= recipe.rating ? 'fa-solid fa-star' : 'fa-regular fa-star text-slate-200'">
-                  </i>
-                  <span class="text-[11px] text-slate-400 font-bold ml-1">({{ recipe.rating || 0 }})</span>
-                </div>
-              </div>
-
-              <!-- Title -->
               <h3 
                 @click="openDetailModal(recipe)" 
                 class="font-bold text-slate-800 text-base group-hover:text-emerald-700 transition cursor-pointer line-clamp-2 leading-snug">
                 {{ recipe.title }}
               </h3>
 
-              <!-- Meta info -->
-              <div class="flex flex-wrap items-center gap-3 text-xs text-slate-500 pt-0.5">
-                <span v-if="recipe.cookingTime" class="flex items-center gap-1 font-medium">
-                  <i class="fa-regular fa-clock text-slate-400"></i> {{ recipe.cookingTime }}
-                </span>
-                <span v-if="recipe.servings" class="flex items-center gap-1 font-medium">
-                  <i class="fa-solid fa-user-group text-slate-400"></i> {{ recipe.servings }}
-                </span>
-              </div>
-
-              <!-- Ingredients snippet -->
               <div v-if="recipe.ingredients && recipe.ingredients.length > 0" class="bg-slate-50 rounded-xl p-3 text-xs space-y-1">
-                <span class="font-bold text-slate-500 text-[11px] uppercase tracking-wider block">主な材料</span>
+                <span class="font-bold text-slate-500 text-[11px] tracking-wider block">主な材料</span>
                 <p class="text-slate-600 line-clamp-2 leading-relaxed">
                   {{ getIngredientsText(recipe.ingredients) }}
                 </p>
               </div>
 
-              <!-- Personal Memo Banner -->
-              <div v-if="getNotesArray(recipe.notes).length > 0" class="bg-amber-50/90 border border-amber-200/60 rounded-xl p-3 text-xs text-amber-900 space-y-1">
-                <div class="font-bold text-amber-800 flex items-center gap-1">
-                  <i class="fa-solid fa-note-sticky text-amber-600"></i>
-                  <span>マイメモ・コツ</span>
-                </div>
-                <div class="space-y-0.5">
-                  <p 
-                    v-for="(note, nIdx) in getNotesArray(recipe.notes)" 
-                    :key="nIdx" 
-                    class="text-slate-700 line-clamp-2 whitespace-pre-line text-[11px]">
-                    {{ getNotesArray(recipe.notes).length > 1 ? '・' + note : note }}
-                  </p>
+              <!-- Ratings (親1・親2・子1・子2) -->
+              <div class="grid grid-cols-4 gap-1.5 text-xs">
+                <div 
+                  v-for="person in RATING_PEOPLE" 
+                  :key="person.key" 
+                  class="bg-slate-50 border border-slate-200/80 rounded-lg py-1 text-center">
+                  <div class="text-[10px] text-slate-400 font-bold">{{ person.label }}</div>
+                  <div class="font-bold text-sm leading-tight" :class="ratingColorClass(getRating(recipe, person.key))">
+                    {{ ratingSymbol(getRating(recipe, person.key)) }}
+                  </div>
                 </div>
               </div>
 
-              <!-- Tags -->
-              <div v-if="recipe.tags && recipe.tags.length > 0" class="flex flex-wrap gap-1 pt-1">
-                <span 
-                  v-for="t in recipe.tags" 
-                  :key="t" 
-                  class="text-[10px] font-medium bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md">
-                  #{{ t }}
-                </span>
-              </div>
+              <a 
+                v-if="safeLinkUrl(recipe.url)" 
+                :href="safeLinkUrl(recipe.url)" 
+                target="_blank" 
+                rel="noopener noreferrer" 
+                class="flex items-center gap-1 text-[11px] text-emerald-700 hover:underline font-bold min-w-0">
+                <i class="fa-solid fa-link text-[10px] shrink-0"></i>
+                <span class="truncate">{{ linkLabel(recipe.url) }}</span>
+              </a>
             </div>
 
             <!-- Card Actions Footer -->
@@ -721,8 +681,8 @@
               class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:ring-2 focus:ring-emerald-500">
           </div>
 
-          <!-- Category, Time, Servings, Rating -->
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <!-- Category, Time, Servings -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
               <label class="block font-bold text-slate-700 mb-1">カテゴリ</label>
               <input 
@@ -746,16 +706,29 @@
                 type="text" 
                 placeholder="例: 2人分" 
                 class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+              <p class="text-[10px] text-slate-400 mt-0.5">人数に合わせた分量の換算に使います</p>
             </div>
-            <div>
-              <label class="block font-bold text-slate-700 mb-1">自分評価</label>
-              <select v-model.number="recipeForm.rating" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-bold text-amber-500">
-                <option value="5">★★★★★ (5)</option>
-                <option value="4">★★★★☆ (4)</option>
-                <option value="3">★★★☆☆ (3)</option>
-                <option value="2">★★☆☆☆ (2)</option>
-                <option value="1">★☆☆☆☆ (1)</option>
-              </select>
+          </div>
+
+          <!-- Ratings: 親1・親2・子1・子2 -->
+          <div class="space-y-2">
+            <label class="block font-bold text-slate-700">評価 <span class="font-normal text-slate-400">（もう一度押すと未評価に戻ります）</span></label>
+            <div class="space-y-1.5">
+              <div v-for="person in RATING_PEOPLE" :key="person.key" class="flex items-center gap-2">
+                <span class="w-8 shrink-0 font-bold text-slate-600">{{ person.label }}</span>
+                <div class="flex-1 grid grid-cols-4 gap-1.5">
+                  <button 
+                    v-for="opt in RATING_OPTIONS" 
+                    :key="opt.value" 
+                    type="button" 
+                    @click="setFormRating(person.key, opt.value)" 
+                    :aria-pressed="recipeForm.ratings[person.key] === opt.value" 
+                    :class="recipeForm.ratings[person.key] === opt.value ? opt.activeClass : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'" 
+                    class="py-1.5 rounded-lg border text-base font-bold transition">
+                    {{ opt.symbol }}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -876,7 +849,8 @@
                 </span>
                 <textarea 
                   v-model="recipeForm.notes[idx]" 
-                  rows="2" 
+                  v-autosize 
+                  rows="1" 
                   placeholder="例: 醤油を大さじ1/2減らして、代わりにオイスターソースを少し足すとコクが出る。" 
                   class="flex-1 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
                 </textarea>
@@ -1116,21 +1090,6 @@
             </button>
           </div>
 
-          <!-- Timer Tool -->
-          <div class="bg-slate-800 text-white p-3 rounded-xl flex items-center justify-between text-xs">
-            <div class="flex items-center space-x-2">
-              <i class="fa-solid fa-stopwatch text-emerald-400 text-base"></i>
-              <span class="font-bold">調理タイマー:</span>
-              <span class="font-mono text-base font-bold text-amber-300">{{ formatTimer(timerSeconds) }}</span>
-            </div>
-            <div class="flex space-x-1">
-              <button @click="startTimer(180)" class="px-2 py-1 bg-slate-700 hover:bg-slate-600 rounded">3分</button>
-              <button @click="startTimer(300)" class="px-2 py-1 bg-slate-700 hover:bg-slate-600 rounded">5分</button>
-              <button @click="startTimer(600)" class="px-2 py-1 bg-slate-700 hover:bg-slate-600 rounded">10分</button>
-              <button v-if="timerRunning" @click="stopTimer" class="px-2 py-1 bg-red-600 hover:bg-red-500 rounded font-bold">停止</button>
-            </div>
-          </div>
-
           <!-- Ingredients List -->
           <div v-if="detailRecipe.ingredients && detailRecipe.ingredients.length > 0" class="space-y-3">
             <div class="flex items-center justify-between border-b pb-1">
@@ -1138,8 +1097,33 @@
                 <i class="fa-solid fa-carrot text-emerald-600"></i> 材料・分量
               </h4>
               <span v-if="detailRecipe.servings" class="text-xs font-medium text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                {{ detailRecipe.servings }}
+                元のレシピ: {{ detailRecipe.servings }}
               </span>
+            </div>
+
+            <!-- Servings scaler (1〜4人分) -->
+            <div class="text-xs space-y-1">
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-slate-600 shrink-0">人数</span>
+                <div class="flex-1 grid grid-cols-4 gap-1.5">
+                  <button 
+                    v-for="n in [1, 2, 3, 4]" 
+                    :key="n" 
+                    type="button" 
+                    :disabled="!detailBaseServings" 
+                    @click="detailServings = n" 
+                    :class="detailServings === n ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'" 
+                    class="py-1.5 rounded-lg border font-bold transition disabled:opacity-40">
+                    {{ n }}人分
+                  </button>
+                </div>
+              </div>
+              <p v-if="!detailBaseServings" class="text-[10px] text-slate-400">
+                元のレシピが何人分か分からないため換算できません。修正画面の「分量」に「2人分」のように入力すると使えます。
+              </p>
+              <p v-else-if="detailServings !== detailBaseServings" class="text-[10px] text-amber-700">
+                {{ detailBaseServings }}人分 → {{ detailServings }}人分に換算しています。調味料は味を見ながら調整してください。
+              </p>
             </div>
             <div class="bg-slate-50 rounded-xl border border-slate-200/80 divide-y divide-slate-200/60 text-xs">
               <div 
@@ -1147,7 +1131,7 @@
                 :key="idx" 
                 class="px-3.5 py-2.5 flex items-center justify-between gap-3">
                 <span class="font-medium text-slate-800">{{ ing.name }}</span>
-                <span class="font-bold text-emerald-700 shrink-0">{{ ing.amount }}</span>
+                <span class="font-bold text-emerald-700 shrink-0">{{ scaledAmount(ing.amount) }}</span>
               </div>
             </div>
           </div>
@@ -1380,13 +1364,6 @@
       </div>
     </div>
 
-    <!-- Floating mini timer (keeps the running cooking timer visible after closing the recipe) -->
-    <div v-if="timerRunning && !detailRecipe" class="fixed bottom-20 md:bottom-6 right-4 z-40 bg-slate-800 text-white rounded-full shadow-xl pl-4 pr-1.5 py-1.5 flex items-center gap-2 text-xs">
-      <i class="fa-solid fa-stopwatch text-emerald-400"></i>
-      <span class="font-mono font-bold text-amber-300 text-sm">{{ formatTimer(timerSeconds) }}</span>
-      <button @click="stopTimer" class="bg-red-600 hover:bg-red-500 rounded-full px-3 py-1 font-bold">停止</button>
-    </div>
-
     <!-- Mobile Bottom Navigation Bar -->
     <nav class="md:hidden sticky bottom-0 bg-white border-t border-slate-200 flex justify-around py-2.5 px-1 z-40 text-[10px] font-medium shadow-lg">
       <button 
@@ -1422,7 +1399,27 @@
   </div>
 
   <script>
-    const { createApp, ref, computed, onMounted } = Vue;
+    const { createApp, ref, computed, onMounted, nextTick } = Vue;
+
+    // v-autosize: a textarea that starts at its rows height and grows with its text (no inner scrolling)
+    const autosizeTextarea = (el) => {
+      // Measure without the placeholder: browsers count a long placeholder's wrapped lines,
+      // which would make an empty box several lines tall
+      const ph = el.placeholder;
+      if (!el.value) el.placeholder = '';
+      el.style.height = 'auto';
+      el.style.height = el.scrollHeight + 'px';
+      el.placeholder = ph;
+    };
+    const autosizeDirective = {
+      mounted(el) {
+        el.style.overflow = 'hidden';
+        el.style.resize = 'none';
+        el.addEventListener('input', () => autosizeTextarea(el));
+        nextTick(() => autosizeTextarea(el));
+      },
+      updated(el) { autosizeTextarea(el); }
+    };
 
     createApp({
       setup() {
@@ -1470,6 +1467,44 @@
         // Import State
         const pendingImport = ref(null);
 
+        // ---- Ratings: 4 people, each ⭐︎ / ○ / △ / × (or unrated) ----
+        const RATING_PEOPLE = [
+          { key: 'p1', label: '親1' },
+          { key: 'p2', label: '親2' },
+          { key: 'c1', label: '子1' },
+          { key: 'c2', label: '子2' }
+        ];
+        const RATING_OPTIONS = [
+          { value: 'star', symbol: '⭐︎', score: 3, color: 'text-amber-500', activeClass: 'bg-amber-100 text-amber-600 border-amber-400' },
+          { value: 'good', symbol: '○', score: 2, color: 'text-emerald-600', activeClass: 'bg-emerald-100 text-emerald-700 border-emerald-400' },
+          { value: 'fair', symbol: '△', score: 1, color: 'text-sky-600', activeClass: 'bg-sky-100 text-sky-700 border-sky-400' },
+          { value: 'bad', symbol: '×', score: 0, color: 'text-red-500', activeClass: 'bg-red-100 text-red-600 border-red-400' }
+        ];
+        const RATING_BY_VALUE = Object.fromEntries(RATING_OPTIONS.map(o => [o.value, o]));
+        const emptyRatings = () => ({ p1: null, p2: null, c1: null, c2: null });
+        // Keep only known people and values
+        const normalizeRatings = (r) => {
+          const out = emptyRatings();
+          if (r && typeof r === 'object') {
+            RATING_PEOPLE.forEach(({ key }) => { if (RATING_BY_VALUE[r[key]]) out[key] = r[key]; });
+          }
+          return out;
+        };
+        const getRating = (recipe, key) => (recipe && recipe.ratings && RATING_BY_VALUE[recipe.ratings[key]]) ? recipe.ratings[key] : null;
+        const ratingSymbol = (value) => (RATING_BY_VALUE[value] ? RATING_BY_VALUE[value].symbol : '−');
+        const ratingColorClass = (value) => (RATING_BY_VALUE[value] ? RATING_BY_VALUE[value].color : 'text-slate-300');
+        // Average score of the people who rated (null if nobody rated) – used for sorting
+        const ratingScore = (recipe) => {
+          const scores = RATING_PEOPLE.map(({ key }) => getRating(recipe, key)).filter(Boolean).map(v => RATING_BY_VALUE[v].score);
+          return scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
+        };
+
+        // Short label for a recipe link (site name)
+        const linkLabel = (u) => {
+          try { const url = new URL(u); return url.hostname.replace(/^www\./, '') + (url.pathname.length > 1 ? url.pathname : ''); }
+          catch (e) { return u; }
+        };
+
         // Recipe Form State
         const recipeForm = ref({
           id: null,
@@ -1477,7 +1512,7 @@
           category: '主菜',
           cookingTime: '',
           servings: '2人分',
-          rating: 5,
+          ratings: emptyRatings(),
           source: '',
           url: '',
           imageUrl: '',
@@ -1573,12 +1608,9 @@
           }
         };
 
-        // Detail View & Timer
+        // Detail View
         const detailRecipe = ref(null);
         const activeStepChecks = ref([]);
-        const timerSeconds = ref(0);
-        const timerRunning = ref(false);
-        let timerInterval = null;
 
         // Weekly Planner
         const daysOfWeek = ['月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日', '日曜日'];
@@ -2001,6 +2033,7 @@
           const steps = Array.isArray(r.steps) ? r.steps.map(s => toStr(s).trim()).filter(Boolean) : [];
           const tags = Array.isArray(r.tags) ? r.tags.map(t => toStr(t).trim()).filter(Boolean) : [];
           const rating = Math.round(Number(r.rating));
+          const ratings = normalizeRatings(r.ratings);
           const url = toStr(r.url).trim();
           const imageUrl = toStr(r.imageUrl).trim();
 
@@ -2011,6 +2044,7 @@
             cookingTime: toStr(r.cookingTime).trim(),
             servings: toStr(r.servings).trim(),
             rating: rating >= 1 && rating <= 5 ? rating : 0,
+            ratings,
             source: toStr(r.source).trim(),
             url: isSafeLinkUrl(url) ? url : '',
             imageUrl: isSafeImageUrl(imageUrl) ? imageUrl : '',
@@ -2179,7 +2213,13 @@
 
             return matchesSearch && matchesCat && matchesTag && matchesPantry;
           }).sort((a, b) => {
-            if (sortBy.value === 'rating') return (b.rating || 0) - (a.rating || 0);
+            if (sortBy.value === 'rating') {
+              const sa = ratingScore(a), sb = ratingScore(b);
+              if (sa === sb) return 0;
+              if (sa === null) return 1;   // unrated last
+              if (sb === null) return -1;
+              return sb - sa;
+            }
             if (sortBy.value === 'title') return (a.title || '').localeCompare(b.title || '', 'ja');
             if (sortBy.value === 'time') {
               const timeA = parseCookingMinutes(a.cookingTime) ?? Infinity;
@@ -2209,6 +2249,12 @@
         const getIngredientsText = (ings) => {
           if (!ings || !ings.length) return '';
           return ings.map(i => i.name).filter(Boolean).join('、 ');
+        };
+
+        // Pressing the selected mark again clears it
+        const setFormRating = (key, value) => {
+          const r = recipeForm.value.ratings || (recipeForm.value.ratings = emptyRatings());
+          r[key] = r[key] === value ? null : value;
         };
 
         // Form Row Controls
@@ -2256,6 +2302,7 @@
           const cleanIngredients = recipeForm.value.ingredients.filter(i => i.name && i.name.trim());
           const cleanSteps = recipeForm.value.steps.filter(s => s && s.trim());
           const cleanNotes = getNotesArray(recipeForm.value.notes);
+          recipeForm.value.ratings = normalizeRatings(recipeForm.value.ratings);
 
           const targetId = recipeForm.value.id;
           let successMsg = '';
@@ -2319,7 +2366,7 @@
             category: '主菜',
             cookingTime: '',
             servings: '2人分',
-            rating: 5,
+            ratings: emptyRatings(),
             source: '',
             url: '',
             imageUrl: '',
@@ -2365,7 +2412,7 @@
             category: recipe.category || '主菜',
             cookingTime: recipe.cookingTime || '',
             servings: recipe.servings || '',
-            rating: recipe.rating || 5,
+            ratings: normalizeRatings(recipe.ratings),
             source: recipe.source || '',
             url: recipe.url || '',
             imageUrl: recipe.imageUrl || '',
@@ -2629,7 +2676,7 @@ ${recipeUrl ? `
               category: rec.category || '主菜',
               cookingTime: rec.cookingTime || '約20分',
               servings: rec.servings || '2人分',
-              rating: 5,
+              ratings: normalizeRatings(recipeForm.value.ratings),
               source: rec.source || siteName || (aiImages.value.length > 0 ? `写真/スクショ` : 'メモから取り込み'),
               url: isSafeLinkUrl(recipeUrl) ? recipeUrl : '',
               imageUrl: aiImages.value.length > 0 ? aiImages.value[0].dataUrl : recipeForm.value.imageUrl,
@@ -2654,40 +2701,73 @@ ${recipeUrl ? `
           }
         };
 
-        // Detail Modal & Timer Logic
+        // ---- Servings scaling (1〜4人分) ----
+        const detailServings = ref(null);
+        const toHalfWidthDigits = (str) => String(str).replace(/[０-９．／]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+        // "2人分" → 2, "2〜3人分" → 2, "4人前" → 4. null if unknown.
+        const parseServingsCount = (str) => {
+          if (str === null || str === undefined) return null;
+          const s = toHalfWidthDigits(str);
+          const m = s.match(/(\d+(?:\.\d+)?)\s*(?:[〜~～\-ー－]\s*\d+(?:\.\d+)?\s*)?(?:人|名)/) || s.match(/^\s*(\d+(?:\.\d+)?)\s*$/);
+          const n = m ? parseFloat(m[1]) : NaN;
+          return n > 0 ? n : null;
+        };
+        const detailBaseServings = computed(() => detailRecipe.value ? parseServingsCount(detailRecipe.value.servings) : null);
+
+        // Japanese-style quantity: 1.5 → "1と1/2", 0.25 → "1/4", 66.7 → "67"
+        const formatQuantity = (v) => {
+          if (!(v > 0)) return '0';
+          if (v >= 10) return String(Math.round(v));
+          const whole = Math.floor(v + 1e-9);
+          const frac = v - whole;
+          if (frac < 0.03) return String(whole);
+          if (frac > 0.97) return String(whole + 1);
+          for (const d of [2, 3, 4, 6, 8]) {
+            const n = Math.round(frac * d);
+            if (n > 0 && n < d && Math.abs(frac - n / d) < 0.03) {
+              const f = `${n}/${d}`;
+              return whole ? `${whole}と${f}` : f;
+            }
+          }
+          return String(Math.round(v * 10) / 10);
+        };
+
+        // Multiply every quantity in an amount text: "200g" "大さじ1と1/2" "1/2個" "2〜3本" "1個半".
+        // Text without numbers (少々, 適量, お好みで) stays as is.
+        const COUNT_UNITS = '個|本|枚|片|かけ|株|玉|束|パック|袋|缶|房|切れ|尾|杯|合|カップ';
+        const scaleAmountText = (amount, factor) => {
+          if (!amount || factor === 1) return amount;
+          const s = toHalfWidthDigits(amount);
+          const re = new RegExp(
+            `(\\d+(?:\\.\\d+)?)(${COUNT_UNITS})半` +     // 1個半
+            `|(\\d+(?:\\.\\d+)?)\\s*と\\s*(\\d+)\\/(\\d+)` + // 1と1/2
+            `|(\\d+)\\/(\\d+)` +                          // 1/2
+            `|(\\d+(?:\\.\\d+)?)`, 'g');                  // 200
+          return s.replace(re, (m, hN, hUnit, mW, mN, mD, fN, fD, num) => {
+            if (hN !== undefined) return formatQuantity((parseFloat(hN) + 0.5) * factor) + hUnit;
+            if (mW !== undefined) return formatQuantity((parseFloat(mW) + parseInt(mN, 10) / parseInt(mD, 10)) * factor);
+            if (fN !== undefined) return parseInt(fD, 10) ? formatQuantity(parseInt(fN, 10) / parseInt(fD, 10) * factor) : m;
+            return formatQuantity(parseFloat(num) * factor);
+          });
+        };
+
+        const scaledAmount = (amount) => {
+          const base = detailBaseServings.value;
+          if (!base || !detailServings.value || detailServings.value === base) return amount;
+          return scaleAmountText(amount, detailServings.value / base);
+        };
+
+        // Detail Modal Logic
         const openDetailModal = (recipe) => {
           if (!recipe.id) {
             recipe.id = generateUniqueId();
             saveRecipesToStorage();
           }
           detailRecipe.value = recipe;
+          // Start at the recipe's own servings when it is 1〜4人分 (otherwise show the original amounts)
+          const base = parseServingsCount(recipe.servings);
+          detailServings.value = base ? (base >= 1 && base <= 4 && Number.isInteger(base) ? base : null) : null;
           activeStepChecks.value = new Array(recipe.steps ? recipe.steps.length : 0).fill(false);
-        };
-
-        const startTimer = (secs) => {
-          stopTimer();
-          timerSeconds.value = secs;
-          timerRunning.value = true;
-          timerInterval = setInterval(() => {
-            if (timerSeconds.value > 0) {
-              timerSeconds.value--;
-            } else {
-              stopTimer();
-              showToast('⏰ タイマーの時間になりました！');
-              try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch (e) { /* unsupported */ }
-            }
-          }, 1000);
-        };
-
-        const stopTimer = () => {
-          if (timerInterval) clearInterval(timerInterval);
-          timerRunning.value = false;
-        };
-
-        const formatTimer = (s) => {
-          const m = Math.floor(s / 60);
-          const secs = s % 60;
-          return `${m.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
         };
 
         // Weekly Meal Planner Logic
@@ -3156,11 +3236,6 @@ ${mentioned.length ? `\n【質問に出てきたレシピの詳細】\n${JSON.st
           detailRecipe,
           activeStepChecks,
           openDetailModal,
-          timerSeconds,
-          timerRunning,
-          startTimer,
-          stopTimer,
-          formatTimer,
           daysOfWeek,
           mealPlan,
           mealPlanRecipes,
@@ -3205,13 +3280,23 @@ ${mentioned.length ? `\n【質問に出てきたレシピの詳細】\n${JSON.st
           closeApiKeyModal,
           deleteApiKey,
           safeLinkUrl,
+          linkLabel,
+          RATING_PEOPLE,
+          RATING_OPTIONS,
+          getRating,
+          ratingSymbol,
+          ratingColorClass,
+          setFormRating,
+          detailServings,
+          detailBaseServings,
+          scaledAmount,
           aiStatusText,
           cancelAiChat,
           aiShareNotes,
           saveAiShareNotes
         };
       }
-    }).mount('#app');
+    }).directive('autosize', autosizeDirective).mount('#app');
   </script>
 </body>
 </html>
